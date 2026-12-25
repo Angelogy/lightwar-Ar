@@ -1,0 +1,2263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Light War AR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    #bloodFx {
+      position: absolute;
+      z-index: 1;
+      width: 106px;
+      height: 106px;
+      opacity: 0;
+      transform: scale(0.15) rotate(-18deg);
+      pointer-events: none;
+    }
+    #bloodFx.show {
+      animation: bloodBurst 0.34s ease-out forwards;
+    }
+    @keyframes bloodBurst {
+      0% { opacity: 0.95; transform: scale(0.15) rotate(-18deg); }
+      35% { opacity: 0.9; transform: scale(1) rotate(6deg); }
+      100% { opacity: 0; transform: scale(1.3) rotate(14deg); }
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #050811;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      touch-action: manipulation;
+    }
+
+    /* STRICT LAYER 0: Camera & Tactical Grid */
+    #cameraVideo {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      object-fit: cover;
+      z-index: 0;
+      pointer-events: none;
+      background: #040812;
+      display: none;
+    }
+
+    #gridBg {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(6, 182, 212, 0.16), rgba(4, 8, 18, 0.96) 70%),
+        linear-gradient(rgba(34, 211, 238, 0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(34, 211, 238, 0.08) 1px, transparent 1px);
+      background-size: 100% 100%, 40px 40px, 40px 40px;
+      transition: opacity 0.25s ease;
+    }
+
+    #qrCanvas {
+      display: none;
+    }
+
+    /* STRICT LAYER 10: Rifle, Reticle, Flash, Hitmarker */
+    #arStage {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #weaponRig {
+      position: relative;
+      width: min(90vw, 520px);
+      max-width: 520px;
+      transform-origin: center bottom;
+      --weapon-pose: translate(0%, -4%) rotate(13deg) scale(0.94);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), width 0.2s ease;
+      transform: var(--weapon-pose);
+    }
+
+    .weapon-visual {
+      display: none;
+      filter: drop-shadow(0 18px 20px rgba(0, 0, 0, 0.65));
+    }
+    .weapon-visual.active {
+      display: block;
+    }
+
+    @media (orientation: landscape) and (min-width: 560px) {
+      #weaponRig {
+        width: min(34vw, 380px, 72dvh);
+        margin-left: 16vw;
+        --weapon-pose: translate(0%, -2%) rotate(13deg) scale(0.88);
+      }
+    }
+
+    #weaponRig.ads {
+      width: min(94vw, 540px);
+      --weapon-pose: translate(0%, -7%) rotate(8deg) scale(1.02);
+    }
+
+    @media (orientation: landscape) and (min-width: 560px) {
+      #weaponRig.ads {
+        width: min(42vw, 440px, 78dvh);
+        --weapon-pose: translate(0%, -5%) rotate(8deg) scale(0.9);
+      }
+    }
+
+    #weaponRig.recoil {
+      animation: recoilHip 0.1s ease-out;
+    }
+    #weaponRig.ads.recoil {
+      animation: recoilAds 0.1s ease-out;
+    }
+
+    @keyframes recoilHip {
+      0%, 100% { transform: var(--weapon-pose); }
+      40% { transform: translate(1%, 10%) rotate(15deg) scale(0.86); }
+    }
+    @keyframes recoilAds {
+      0%, 100% { transform: var(--weapon-pose); }
+      40% { transform: translate(0%, 5%) rotate(9deg) scale(0.95); }
+    }
+
+    #weaponRig.reloading {
+      animation: reloadTilt 0.8s ease-in-out;
+    }
+    @keyframes reloadTilt {
+      0%, 100% { transform: var(--weapon-pose); }
+      35% { transform: translate(4%, 18%) rotate(28deg) scale(0.82); }
+      70% { transform: translate(3%, 16%) rotate(23deg) scale(0.84); }
+    }
+
+    #sightAmmo {
+      position: absolute;
+      top: 49%;
+      left: 67%;
+      transform: translate(-50%, -50%);
+      font-size: clamp(13px, 3vw, 18px);
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      color: #f1eee3;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    }
+    #sightAmmo.low {
+      color: #f1a59e;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    }
+
+    #muzzleFlash {
+      position: absolute;
+      top: 46%;
+      left: 5%;
+      transform: translate(-50%, -50%) scale(0.4);
+      width: 68px;
+      height: 68px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, #fff 0%, #f6d39c 24%, rgba(219, 112, 54, 0.68) 52%, transparent 76%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #muzzleFlash.flash {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1.15);
+      transition: opacity 0.06s ease-out, transform 0.06s ease-out;
+    }
+
+    #reticleWrap {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #targetBox {
+      position: relative;
+      z-index: 2;
+      width: 112px;
+      height: 112px;
+      border-radius: 16px;
+      border: 2px dashed rgba(34, 211, 238, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
+    }
+    #targetBox.locked {
+      border: 3px solid #10b981;
+      transform: scale(1.06);
+      box-shadow: 0 0 22px rgba(16, 185, 129, 0.8), inset 0 0 12px rgba(16, 185, 129, 0.25);
+    }
+    #targetBox.invalid {
+      border: 2.5px solid #f59e0b;
+      box-shadow: 0 0 16px rgba(245, 158, 11, 0.65);
+    }
+
+    #hitmarker {
+      position: absolute;
+      z-index: 2;
+      width: 52px;
+      height: 52px;
+      opacity: 0;
+      transform: scale(0.7);
+      transition: opacity 0.09s ease-out, transform 0.09s ease-out;
+    }
+    #hitmarker.show {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+
+    #impactFx {
+      position: absolute;
+      z-index: 2;
+      width: 78px;
+      height: 78px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid rgba(251, 191, 36, 0.95);
+      border-radius: 9999px;
+      color: #fef3c7;
+      font-size: 15px;
+      font-weight: 900;
+      text-shadow: 0 0 8px #f97316;
+      box-shadow: 0 0 18px rgba(249, 115, 22, 0.85), inset 0 0 16px rgba(251, 191, 36, 0.55);
+      opacity: 0;
+      transform: scale(0.2) rotate(-25deg);
+      pointer-events: none;
+    }
+    #impactFx.show {
+      animation: impactBurst 0.38s ease-out forwards;
+    }
+    @keyframes impactBurst {
+      0% { opacity: 1; transform: scale(0.2) rotate(-25deg); }
+      45% { opacity: 1; transform: scale(1.2) rotate(8deg); }
+      100% { opacity: 0; transform: scale(1.5) rotate(18deg); }
+    }
+
+    .bullet-tracer {
+      position: absolute;
+      left: 55%;
+      bottom: 18%;
+      width: 3px;
+      height: 58px;
+      border-radius: 9999px;
+      background: linear-gradient(to top, transparent, #fde047 35%, #fff 80%);
+      box-shadow: 0 0 12px 3px rgba(251, 191, 36, 0.8);
+      animation: bulletTravel 0.16s ease-in forwards;
+    }
+    @keyframes bulletTravel {
+      to { left: 50%; bottom: 49%; opacity: 0; transform: scaleY(0.45); }
+    }
+
+    #damageFlash {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(239, 68, 68, 0.15), rgba(220, 38, 38, 0.62));
+      opacity: 0;
+      transition: opacity 0.12s ease-out;
+    }
+    #damageFlash.active {
+      opacity: 1;
+    }
+
+    /* STRICT LAYER 20: HUD */
+    #hudLayer {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    #hudLayer.is-hidden {
+      display: none !important;
+      pointer-events: none !important;
+    }
+
+    .safe-top {
+      padding-top: max(12px, env(safe-area-inset-top));
+      padding-left: max(12px, env(safe-area-inset-left));
+      padding-right: max(12px, env(safe-area-inset-right));
+    }
+    .safe-bottom {
+      padding-bottom: max(14px, env(safe-area-inset-bottom));
+      padding-left: max(12px, env(safe-area-inset-left));
+      padding-right: max(12px, env(safe-area-inset-right));
+    }
+
+    .interactive {
+      pointer-events: auto;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+    .interactive:disabled {
+      cursor: not-allowed;
+      filter: saturate(0.45);
+      opacity: 0.45;
+    }
+
+    .hud-btn {
+      background: rgba(15, 23, 42, 0.68);
+      border: 1.5px solid rgba(255, 255, 255, 0.28);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4);
+      transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .hud-btn:active {
+      transform: scale(0.92);
+      border-color: #22d3ee;
+    }
+    .hud-btn.active {
+      background: rgba(6, 182, 212, 0.35);
+      border-color: #22d3ee;
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.55);
+    }
+    .qr-mode-btn.active {
+      border-color: #22d3ee;
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.35);
+    }
+
+    /* STRICT LAYER 30: Camera Banner */
+    #cameraBanner {
+      position: fixed;
+      top: max(64px, calc(env(safe-area-inset-top) + 52px));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      pointer-events: auto;
+    }
+
+    /* STRICT LAYER 40: Lobby */
+    #lobbyOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
+    /* STRICT LAYER 50: Modals */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
+    .is-hidden {
+      display: none !important;
+      pointer-events: none !important;
+    }
+
+    .shake-screen {
+      animation: screenShake 0.1s ease-out;
+    }
+    @keyframes screenShake {
+      0% { transform: translate(0, 0); }
+      35% { transform: translate(-3px, 2px); }
+      70% { transform: translate(3px, -2px); }
+      100% { transform: translate(0, 0); }
+    }
+
+    #confettiCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 49;
+      pointer-events: none;
+    }
+
+    :root {
+      color-scheme: dark;
+      --field-panel: rgba(17, 19, 16, 0.92);
+      --field-panel-solid: #171a16;
+      --field-line: rgba(226, 226, 211, 0.18);
+      --field-text: #eeeee7;
+      --field-muted: #a6a79e;
+      --field-olive: #b8b99a;
+      --field-danger: #a64c43;
+    }
+
+    html, body {
+      background: #0b0d0b;
+      color: var(--field-text);
+      font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    }
+
+    #gridBg {
+      background:
+        radial-gradient(ellipse at 50% 38%, rgba(54, 58, 48, 0.34), transparent 54%),
+        linear-gradient(180deg, #131511 0%, #0b0d0b 58%, #080908 100%);
+      background-size: 100% 100%;
+    }
+
+    #hudLayer .safe-top > div:first-child,
+    #hudLayer .safe-top > div:last-child > div:first-child {
+      padding: 5px;
+      border: 1px solid var(--field-line);
+      border-radius: 8px;
+      background: rgba(13, 15, 13, 0.76);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    #hudTimer,
+    #hudLayer .safe-top > div:first-child > div {
+      border-color: transparent !important;
+      background: transparent !important;
+      color: var(--field-text) !important;
+      font-size: 11px !important;
+      letter-spacing: 0.08em !important;
+    }
+
+    #hudLayer .hud-btn {
+      border: 1px solid var(--field-line) !important;
+      border-radius: 7px !important;
+      background: rgba(27, 30, 26, 0.94) !important;
+      color: var(--field-text) !important;
+      box-shadow: none !important;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    #hudLayer .hud-btn:active {
+      transform: translateY(1px) scale(0.98);
+      border-color: var(--field-olive) !important;
+    }
+
+    #hudLayer .hud-btn.active {
+      border-color: var(--field-olive) !important;
+      background: rgba(98, 103, 81, 0.72) !important;
+    }
+
+    #weaponBtn {
+      min-width: 64px;
+      border-radius: 6px !important;
+    }
+
+    #weaponName {
+      color: #d4d4c8;
+      font-size: 8px;
+      letter-spacing: 0.1em;
+    }
+
+    #hudAmmo {
+      color: #fff !important;
+      font-size: 12px;
+    }
+
+    #hudPlayerBars > div {
+      border-color: var(--field-line) !important;
+      border-radius: 5px !important;
+      background: rgba(13, 15, 13, 0.8) !important;
+      color: #e5e5dd !important;
+    }
+
+    #hudPlayerBars > div > div > div {
+      background-color: #aeb398 !important;
+    }
+
+    #hudLayer > .safe-bottom > div:first-child {
+      padding: 7px 9px;
+      border: 1px solid var(--field-line);
+      border-radius: 8px;
+      background: rgba(13, 15, 13, 0.82);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    #qrLockReadout {
+      border: 0 !important;
+      background: transparent !important;
+      color: #deded5 !important;
+      letter-spacing: 0.06em;
+    }
+
+    #hpBarFill {
+      background: #a8b296 !important;
+    }
+
+    #hudLayer .text-emerald-300 {
+      color: var(--field-olive) !important;
+    }
+
+    #hudLayer .safe-bottom .hud-btn {
+      width: 50px;
+      height: 50px;
+      border-radius: 8px !important;
+      font-size: 9px !important;
+      letter-spacing: 0.08em;
+    }
+
+    #fireBtn {
+      width: 68px;
+      height: 68px;
+      border: 1px solid rgba(239, 216, 207, 0.78) !important;
+      border-radius: 50% !important;
+      background: #8e3c35 !important;
+      color: #fff7f1 !important;
+      box-shadow: inset 0 0 0 4px rgba(40, 16, 14, 0.28), 0 5px 16px rgba(0, 0, 0, 0.35) !important;
+      font-size: 10px !important;
+      letter-spacing: 0.14em;
+      font-weight: 800;
+    }
+
+    #targetBox {
+      width: 88px;
+      height: 88px;
+      border: 1px solid rgba(238, 238, 225, 0.52);
+      border-radius: 2px;
+      background: rgba(8, 9, 8, 0.08);
+    }
+
+    #targetBox.locked {
+      border: 2px solid #c1c5a1;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+    }
+
+    #targetBox.invalid {
+      border: 1px solid #d0a36f;
+      box-shadow: none;
+    }
+
+    #qrStatusPill {
+      border-color: rgba(226, 226, 211, 0.2) !important;
+      background: rgba(12, 14, 12, 0.88) !important;
+      color: #e4e3d9 !important;
+      letter-spacing: 0.08em;
+    }
+
+    #impactFx {
+      border-color: rgba(236, 225, 197, 0.88);
+      color: #f1ead8;
+      box-shadow: 0 0 14px rgba(174, 145, 103, 0.28), inset 0 0 12px rgba(174, 145, 103, 0.18);
+      text-shadow: 0 1px 5px #160f0b;
+    }
+
+    #weaponRig .weapon-visual {
+      filter: drop-shadow(0 15px 15px rgba(0, 0, 0, 0.72));
+    }
+
+    #weaponRig[data-weapon="ak"] #muzzleFlash,
+    #weaponRig[data-weapon="pistol"] #muzzleFlash,
+    #weaponRig[data-weapon="shotgun"] #muzzleFlash {
+      top: 46%;
+      left: 5%;
+    }
+
+    #weaponRig[data-weapon="ak"] #sightAmmo,
+    #weaponRig[data-weapon="pistol"] #sightAmmo,
+    #weaponRig[data-weapon="shotgun"] #sightAmmo {
+      top: 48%;
+      left: 68%;
+    }
+
+    #lobbyOverlay {
+      background: rgba(7, 8, 7, 0.78) !important;
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
+    }
+
+    #lobbyOverlay > div {
+      max-width: 420px;
+      border: 1px solid var(--field-line) !important;
+      border-radius: 14px !important;
+      background: rgba(19, 21, 18, 0.98) !important;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.58) !important;
+    }
+
+    #lobbyOverlay h1 {
+      margin-top: 6px;
+      font-size: clamp(26px, 7vw, 34px) !important;
+      font-weight: 800 !important;
+      letter-spacing: 0.015em !important;
+    }
+
+    #lobbyOverlay .text-center > div:first-child {
+      color: #c7c8b6 !important;
+      font-size: 9px !important;
+      letter-spacing: 0.2em !important;
+    }
+
+    #lobbyOverlay .text-center > p {
+      color: var(--field-muted) !important;
+      font-size: 11px !important;
+    }
+
+    #lobbyOverlay input,
+    #fbModal textarea {
+      border: 1px solid var(--field-line) !important;
+      border-radius: 7px !important;
+      background: #0e100e !important;
+      color: var(--field-text) !important;
+      font-size: 13px !important;
+      letter-spacing: 0.02em !important;
+    }
+
+    #lobbyOverlay input:focus,
+    #fbModal textarea:focus {
+      border-color: #a6a98e !important;
+      outline: none;
+    }
+
+    #lobbyOverlay .interactive,
+    .modal-overlay .interactive {
+      border: 1px solid var(--field-line) !important;
+      border-radius: 7px !important;
+      background-color: #242822 !important;
+      color: #e6e6dd !important;
+      box-shadow: none !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    #lobbyOverlay .interactive:hover,
+    .modal-overlay .interactive:hover {
+      border-color: rgba(226, 226, 211, 0.4) !important;
+      background-color: #30352d !important;
+    }
+
+    #lobbyOverlay #createRoomBtn,
+    #lobbyOverlay #startMatchBtn,
+    #pauseModal #resumeBtn,
+    #qrModal #printQrBtn,
+    #qrModal #copyInviteLinkBtn,
+    #fbModal #saveFbBtn,
+    #eliminatedModal #elimRematchBtn,
+    #victoryModal #rematchBtn {
+      border-color: #c0c1a5 !important;
+      background: #b5b79b !important;
+      color: #171914 !important;
+    }
+
+    #lobbyOverlay #soloTestBtn {
+      background: transparent !important;
+      color: #d0d0c4 !important;
+    }
+
+    #lobbyOverlay #fullscreenLobbyBtn {
+      background: transparent !important;
+      color: #d4d4c8 !important;
+    }
+
+    #lobbyOverlay #fbStatusText {
+      color: #c6c5b8 !important;
+    }
+
+    #lobbyOverlay #lobbyFbBtn {
+      border: 0 !important;
+      background: transparent !important;
+      color: #c6c5b8 !important;
+      font-size: 10px !important;
+    }
+
+    #lobbyOverlay #waitingRoom > div:first-child,
+    #lobbyRoster > div {
+      border-color: var(--field-line) !important;
+      border-radius: 7px !important;
+      background: #10120f !important;
+    }
+
+    #lobbyOverlay #lobbyQrBtn,
+    #lobbyOverlay #lobbyInviteQrBtn,
+    #lobbyOverlay #copyCodeBtn {
+      padding: 6px 8px;
+      font-size: 9px !important;
+    }
+
+    .modal-overlay {
+      background: rgba(5, 6, 5, 0.84) !important;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    .modal-overlay > div {
+      border: 1px solid var(--field-line) !important;
+      border-radius: 12px !important;
+      background: #171a16 !important;
+      box-shadow: 0 26px 75px rgba(0, 0, 0, 0.62) !important;
+    }
+
+    .modal-overlay h2,
+    .modal-overlay h3 {
+      color: var(--field-text) !important;
+      letter-spacing: 0.01em;
+    }
+
+    .modal-overlay p,
+    .modal-overlay .text-slate-400,
+    .modal-overlay .text-slate-300 {
+      color: #b8b9ae !important;
+    }
+
+    .modal-overlay .text-cyan-400,
+    .modal-overlay .text-amber-300,
+    .modal-overlay .text-emerald-200 {
+      color: #c7c8b6 !important;
+    }
+
+    #qrModal .qr-mode-btn.active {
+      border-color: var(--field-olive) !important;
+      background-color: #373a30 !important;
+    }
+
+    #cameraBanner {
+      border: 1px solid rgba(221, 195, 151, 0.32) !important;
+      border-radius: 7px !important;
+      background: rgba(25, 24, 20, 0.94) !important;
+      color: #e7ddc8 !important;
+      box-shadow: none !important;
+    }
+
+    #cameraBanner .interactive {
+      border: 1px solid var(--field-line) !important;
+      border-radius: 6px !important;
+      background: #33362e !important;
+      color: #e8e8dc !important;
+      box-shadow: none !important;
+    }
+
+    #toast {
+      border: 1px solid var(--field-line) !important;
+      border-radius: 6px !important;
+      background: rgba(17, 19, 16, 0.96) !important;
+      color: #e4e4db !important;
+      box-shadow: none !important;
+      letter-spacing: 0.03em;
+    }
+
+    @media (max-width: 420px) {
+      #hudLayer .safe-top > div:first-child,
+      #hudLayer .safe-top > div:last-child > div:first-child {
+        gap: 4px;
+        padding: 4px;
+      }
+
+      #hudLayer > .safe-bottom > div:first-child {
+        padding: 6px 7px;
+      }
+    }
+
+    @media (max-width: 360px) {
+      #hudLayer > .safe-bottom {
+        gap: 0;
+        padding-right: max(14px, env(safe-area-inset-right));
+      }
+
+      #hudLayer > .safe-bottom > div:first-child {
+        max-width: 41.5vw;
+      }
+
+      #hudLayer > .safe-bottom > div:last-child {
+        gap: 4px;
+      }
+
+      #hudLayer > .safe-bottom > div:first-child .w-20 {
+        width: 56px;
+      }
+
+      #hudLayer .safe-bottom .hud-btn {
+        width: 44px;
+        height: 44px;
+      }
+
+      #fireBtn {
+        width: 58px;
+        height: 58px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Z-0: LIVE CAMERA & AR GRID -->
+  <video id="cameraVideo" autoplay playsinline muted></video>
+  <div id="gridBg"></div>
+  <canvas id="qrCanvas" width="160" height="160"></canvas>
+
+  <!-- Z-10: RIFLE & RETICLE -->
+  <div id="arStage">
+    <div id="weaponRig" data-weapon="ak">
+      <div id="muzzleFlash"></div>
+      <div id="sightAmmo">12</div>
+      <svg id="akVisual" viewBox="0 0 440 280" class="weapon-visual active w-full h-auto" fill="none" role="img" aria-label="AK-47 rifle side profile">
+        <defs>
+          <linearGradient id="akMetal" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#555a55" />
+            <stop offset="42%" stop-color="#272b28" />
+            <stop offset="100%" stop-color="#111411" />
+          </linearGradient>
+          <linearGradient id="akWood" x1="0" y1="0" x2="0.85" y2="1">
+            <stop offset="0%" stop-color="#876344" />
+            <stop offset="48%" stop-color="#62452e" />
+            <stop offset="100%" stop-color="#3d2b20" />
+          </linearGradient>
+        </defs>
+        <g stroke="#171a17" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M303 117 L400 119 L421 130 L421 157 L396 168 L310 159 Z" fill="url(#akWood)" stroke-width="2" />
+          <path d="M402 120 L421 127 L421 160 L399 166 Z" fill="#3a3d39" stroke-width="2" />
+          <path d="M39 127 L182 127" stroke="#252925" stroke-width="7" />
+          <path d="M20 119 L43 119 L43 137 L20 137 Z" fill="url(#akMetal)" stroke-width="2" />
+          <circle cx="29" cy="128" r="3" fill="#111411" stroke="#72766f" stroke-width="1" />
+          <path d="M91 107 L108 107 L112 148 L88 148 Z" fill="url(#akMetal)" stroke-width="2" />
+          <path d="M96 106 L101 94 L106 106" fill="none" stroke="#777c73" stroke-width="2" />
+          <path d="M124 105 L241 105 L252 118 L241 149 L135 149 L120 133 Z" fill="url(#akWood)" stroke-width="2" />
+          <path d="M145 109 L151 145 M162 107 L168 147 M179 107 L185 147 M196 107 L202 147 M213 107 L219 147" stroke="#32271e" stroke-width="2" opacity="0.7" />
+          <path d="M141 100 L241 100 L247 108 L134 108 Z" fill="url(#akMetal)" stroke-width="1.5" />
+          <rect x="194" y="95" width="9" height="11" fill="url(#akMetal)" stroke-width="1.5" />
+          <path d="M217 111 L307 111 L319 125 L316 163 L218 166 L207 148 Z" fill="url(#akMetal)" stroke-width="2.5" />
+          <path d="M218 110 L304 110 L309 119 L216 119 Z" fill="#5b605a" stroke-width="1.5" />
+          <path d="M229 123 L276 123 L279 143 L228 143 Z" fill="#1a1e1b" stroke="#080a08" stroke-width="1.5" />
+          <path d="M234 127 L269 127" stroke="#73786f" stroke-width="1.5" />
+          <circle cx="222" cy="153" r="3" fill="#9a9c94" stroke-width="1" />
+          <circle cx="300" cy="151" r="3" fill="#9a9c94" stroke-width="1" />
+          <path d="M231 164 L238 177 L263 178 L269 164" fill="none" stroke="#9da096" stroke-width="2" />
+          <path d="M243 165 L249 175 L246 180" fill="none" stroke="#151815" stroke-width="2" />
+          <path d="M276 165 L297 169 L291 223 L267 218 L259 178 Z" fill="url(#akWood)" stroke-width="2" />
+          <path d="M269 187 L293 191 M267 197 L292 201 M266 207 L291 211" stroke="#32271e" stroke-width="1.5" opacity="0.75" />
+          <path d="M215 164 L257 165 L250 189 Q246 204 254 221 Q264 243 251 259 Q239 273 216 263 Q199 255 205 233 Q212 208 207 184 Z" fill="url(#akMetal)" stroke-width="2.5" />
+          <path d="M215 181 L251 183 M213 191 L249 193 M212 201 L247 203 M211 211 L246 213 M210 221 L248 223 M207 232 L251 234 M207 243 L253 245" stroke="#747970" stroke-width="1.2" opacity="0.75" />
+          <path d="M214 261 L252 260 L255 269 L211 270 Z" fill="#454943" stroke-width="1.5" />
+          <path d="M312 119 L317 123 L317 156 L310 160" fill="none" stroke="#9c9f96" stroke-width="1.5" />
+          <path d="M315 130 L326 130 L326 143 L316 143" fill="url(#akMetal)" stroke-width="1.5" />
+          <path d="M185 105 L185 99 L193 99 L194 106" fill="url(#akMetal)" stroke-width="1.2" />
+          <path d="M111 124 L122 124 L122 133 L111 133 Z" fill="#252925" stroke-width="1.3" />
+          <path d="M61 125 L61 130 M70 125 L70 130" stroke="#898d83" stroke-width="1.2" />
+        </g>
+      </svg>
+      <svg id="pistolVisual" viewBox="0 0 440 280" class="weapon-visual w-full h-auto" fill="none" role="img" aria-label="Compact pistol side profile">
+        <defs>
+          <linearGradient id="pistolSteel" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#656a66" />
+            <stop offset="38%" stop-color="#343935" />
+            <stop offset="100%" stop-color="#151815" />
+          </linearGradient>
+          <linearGradient id="pistolGrip" x1="0" y1="0" x2="0.8" y2="1">
+            <stop offset="0%" stop-color="#414642" />
+            <stop offset="100%" stop-color="#1d211e" />
+          </linearGradient>
+        </defs>
+        <g stroke="#151815" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M61 127 L270 127 L285 140 L279 157 L81 157 L62 148 Z" fill="#171a18" stroke-width="2" />
+          <path d="M75 109 L281 108 L297 121 L292 151 L78 151 L66 139 Z" fill="url(#pistolSteel)" stroke-width="2.5" />
+          <path d="M77 114 L269 114 L270 119 L77 119 Z" fill="#858a82" opacity="0.75" stroke="none" />
+          <path d="M91 121 L110 121 L110 141 L91 141 Z" fill="#222622" stroke-width="1.5" />
+          <path d="M128 123 L210 123 L210 141 L128 141 Z" fill="#202420" stroke-width="1.5" />
+          <path d="M138 128 L198 128" stroke="#747970" stroke-width="1.5" />
+          <path d="M270 109 L274 96 L286 96 L291 110" fill="url(#pistolSteel)" stroke-width="1.8" />
+          <path d="M77 123 L59 123 L53 130 L53 143 L78 143" fill="url(#pistolSteel)" stroke-width="2" />
+          <path d="M84 154 L284 154 L278 174 L251 185 L219 178 L191 174 L125 176 L98 167 Z" fill="url(#pistolSteel)" stroke-width="2" />
+          <path d="M120 174 L203 174 L216 186 L207 196 L187 197 L182 185 L123 185 Z" fill="#212521" stroke-width="1.5" />
+          <path d="M213 177 Q247 179 249 202 Q249 217 233 218 L207 215" fill="none" stroke="#777d75" stroke-width="4" />
+          <path d="M222 183 L231 194 L222 205" fill="none" stroke="#171a18" stroke-width="2.5" />
+          <path d="M251 181 L283 178 L296 245 L273 262 L240 247 L228 216 Z" fill="url(#pistolGrip)" stroke-width="2.5" />
+          <path d="M252 191 L282 189 M254 200 L284 198 M256 209 L286 207 M258 218 L288 216 M260 227 L290 225 M263 236 L292 234" stroke="#777d75" stroke-width="1.5" opacity="0.7" />
+          <path d="M273 259 L299 244 L302 255 L277 272 L259 266 Z" fill="#454a45" stroke-width="1.5" />
+          <path d="M103 156 L112 161 L110 170 L99 167" fill="#777d75" stroke-width="1.2" />
+          <circle cx="270" cy="162" r="3" fill="#a6aaa1" stroke-width="1" />
+        </g>
+      </svg>
+      <svg id="shotgunVisual" viewBox="0 0 440 280" class="weapon-visual w-full h-auto" fill="none" role="img" aria-label="Pump-action shotgun side profile">
+        <defs>
+          <linearGradient id="shotgunSteel" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#626760" />
+            <stop offset="45%" stop-color="#2b302c" />
+            <stop offset="100%" stop-color="#131613" />
+          </linearGradient>
+          <linearGradient id="shotgunStock" x1="0" y1="0" x2="0.9" y2="1">
+            <stop offset="0%" stop-color="#77583d" />
+            <stop offset="100%" stop-color="#3d2c21" />
+          </linearGradient>
+        </defs>
+        <g stroke="#151815" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M37 120 L245 120 L247 135 L38 135 Z" fill="url(#shotgunSteel)" stroke-width="2" />
+          <path d="M21 117 L41 117 L41 138 L21 138 Z" fill="#282d29" stroke-width="2" />
+          <path d="M29 118 L29 137" stroke="#858a81" stroke-width="1.3" />
+          <path d="M113 139 L239 139 L234 165 L119 165 L106 153 Z" fill="url(#shotgunStock)" stroke-width="2.5" />
+          <path d="M127 142 L129 162 M143 142 L145 163 M159 142 L161 164 M175 142 L177 164 M191 142 L193 164 M207 142 L209 164" stroke="#35291f" stroke-width="1.8" opacity="0.8" />
+          <path d="M94 132 L245 132 L249 140 L95 140 Z" fill="url(#shotgunSteel)" stroke-width="1.6" />
+          <path d="M106 166 L246 166 L252 178 L233 187 L114 184 Z" fill="url(#shotgunSteel)" stroke-width="1.8" />
+          <path d="M238 111 L315 111 L327 124 L326 165 L311 177 L238 174 L228 157 L231 125 Z" fill="url(#shotgunSteel)" stroke-width="2.5" />
+          <path d="M246 118 L309 118 L310 126 L246 126 Z" fill="#181c19" stroke-width="1" />
+          <path d="M255 132 L290 132 L291 151 L254 151 Z" fill="#202420" stroke="#101310" stroke-width="1.4" />
+          <path d="M261 137 L284 137" stroke="#83887e" stroke-width="1.5" />
+          <circle cx="242" cy="162" r="3" fill="#a3a69c" stroke-width="1" />
+          <circle cx="316" cy="160" r="3" fill="#a3a69c" stroke-width="1" />
+          <path d="M317 120 L414 117 L430 128 L430 155 L410 165 L320 158 Z" fill="url(#shotgunStock)" stroke-width="2.5" />
+          <path d="M411 119 L430 126 L430 158 L410 165 Z" fill="#343a34" stroke-width="2" />
+          <path d="M270 176 L298 178 L290 229 L267 225 L255 191 Z" fill="url(#shotgunSteel)" stroke-width="2" />
+          <path d="M263 180 Q242 183 244 203 Q245 217 261 219" fill="none" stroke="#777d75" stroke-width="3.5" />
+          <path d="M261 185 L267 196 L260 205" fill="none" stroke="#171a17" stroke-width="2" />
+          <path d="M74 126 L89 126" stroke="#8c9087" stroke-width="1.4" />
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <div id="reticleWrap">
+    <div id="targetBox">
+      <div class="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)]"></div>
+      <div id="impactFx" aria-hidden="true">-20</div>
+      <svg id="bloodFx" viewBox="0 0 100 100" aria-hidden="true">
+        <g fill="#b91c1c">
+          <path d="M48 14 C54 22 58 29 54 35 C61 31 67 30 70 35 C73 41 66 47 61 50 C70 49 78 51 79 57 C80 63 71 66 63 66 C70 71 73 77 69 81 C65 85 58 79 53 74 C54 84 51 91 46 91 C40 91 40 81 41 73 C35 80 28 84 24 80 C20 76 27 69 32 64 C23 67 15 65 14 60 C13 54 22 51 30 50 C22 46 18 40 21 35 C24 30 33 35 39 40 C36 31 38 23 43 22 C46 21 47 18 48 14 Z" />
+          <circle cx="16" cy="28" r="4" />
+          <circle cx="82" cy="35" r="3.5" />
+          <circle cx="84" cy="73" r="4.5" />
+          <circle cx="20" cy="77" r="3" />
+          <circle cx="63" cy="14" r="2.5" />
+        </g>
+        <g fill="#ef4444">
+          <circle cx="49" cy="49" r="10" />
+          <circle cx="31" cy="40" r="3" />
+          <circle cx="68" cy="59" r="2.5" />
+          <circle cx="45" cy="70" r="2" />
+        </g>
+      </svg>
+      <div class="absolute top-1.5 left-1/2 -translate-x-1/2 w-[1.5px] h-3 bg-white/80 rounded-full"></div>
+      <div class="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-[1.5px] h-3 bg-white/80 rounded-full"></div>
+      <div class="absolute left-1.5 top-1/2 -translate-y-1/2 h-[1.5px] w-3 bg-white/80 rounded-full"></div>
+      <div class="absolute right-1.5 top-1/2 -translate-y-1/2 h-[1.5px] w-3 bg-white/80 rounded-full"></div>
+      <svg id="hitmarker" viewBox="0 0 44 44" fill="none">
+        <line x1="8" y1="8" x2="16" y2="16" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" />
+        <line x1="36" y1="8" x2="28" y2="16" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" />
+        <line x1="8" y1="36" x2="16" y2="28" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" />
+        <line x1="36" y1="36" x2="28" y2="28" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" />
+      </svg>
+      <div id="qrStatusPill" class="absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/40 text-[10px] font-bold tracking-wider text-cyan-200">
+        SCAN QR TAG
+      </div>
+    </div>
+  </div>
+
+  <div id="damageFlash"></div>
+
+  <!-- Z-20: HUD & TOUCH CONTROLS -->
+  <div id="hudLayer" class="is-hidden">
+    <!-- Top Bar -->
+    <div class="safe-top flex items-start justify-between gap-2 w-full">
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="pauseBtn" type="button" class="interactive hud-btn w-10 h-10 rounded-full flex items-center justify-center text-white" aria-label="Pause">
+          <svg viewBox="0 0 24 24" class="w-4 h-4 fill-current pointer-events-none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+        </button>
+        <div id="hudTimer" class="px-3 py-1.5 rounded-full bg-slate-950/70 border border-white/20 backdrop-blur-md text-xs font-extrabold tracking-widest tabular-nums">
+          00:00
+        </div>
+        <div class="px-2.5 py-1.5 rounded-full bg-slate-950/70 border border-cyan-400/40 backdrop-blur-md text-[11px] font-extrabold text-cyan-300">
+          RM <span id="hudRoomCode">----</span>
+        </div>
+      </div>
+
+      <div class="flex flex-col items-end gap-1.5">
+        <div class="flex items-center gap-1.5">
+          <button id="hudQrBtn" type="button" class="interactive hud-btn px-3 py-1.5 rounded-full text-[11px] font-bold text-emerald-300 border-emerald-400/40">
+            My QR
+          </button>
+          <button id="fullscreenHudBtn" type="button" aria-label="Toggle fullscreen" class="interactive hud-btn px-2.5 py-1.5 rounded-full text-[11px] font-bold text-slate-200">
+            FS
+          </button>
+          <button id="weaponBtn" type="button" aria-label="Switch weapon" class="interactive hud-btn min-w-[58px] px-2 py-1 rounded-xl flex flex-col items-center leading-tight text-cyan-200">
+            <span id="weaponName" class="text-[8px] font-black tracking-wide">RIFLE</span>
+            <span id="hudAmmo" class="text-xs font-black tabular-nums">12/12</span>
+          </button>
+        </div>
+        <div id="hudPlayerBars" class="flex flex-col gap-1 items-end max-w-[46vw]"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Touch Controls -->
+    <div class="safe-bottom flex items-end justify-between w-full gap-3">
+      <!-- Left: QR Lock + HP Bar -->
+      <div class="flex flex-col gap-1.5 max-w-[46vw]">
+        <div id="qrLockReadout" class="px-2.5 py-1 rounded-full bg-slate-950/75 border border-white/15 backdrop-blur-md text-[10px] font-bold text-slate-200 truncate">
+          No QR Lock
+        </div>
+        <div class="flex items-center gap-2 bg-slate-950/75 border border-white/20 rounded-full px-2.5 py-1.5 backdrop-blur-md">
+          <span class="text-[10px] font-extrabold text-emerald-300">HP</span>
+          <div class="w-20 sm:w-28 h-2 rounded-full bg-white/15 overflow-hidden">
+            <div id="hpBarFill" class="h-full w-full bg-gradient-to-r from-emerald-500 to-cyan-300 transition-all duration-150"></div>
+          </div>
+          <span id="hpLabel" class="text-[11px] font-black tabular-nums text-white w-7 text-right">100</span>
+        </div>
+      </div>
+
+      <!-- Right: RLD / ADS / FIRE -->
+      <div class="flex items-center gap-2.5">
+        <button id="reloadBtn" type="button" aria-label="Reload weapon" class="interactive hud-btn w-12 h-12 rounded-full flex items-center justify-center text-[10px] font-extrabold tracking-wide text-slate-100">
+          RELOAD
+        </button>
+        <button id="adsBtn" type="button" aria-label="Aim down sights" class="interactive hud-btn w-12 h-12 rounded-full flex items-center justify-center text-[10px] font-extrabold tracking-wide text-cyan-200">
+          AIM
+        </button>
+        <button id="fireBtn" type="button" aria-label="Fire weapon" class="interactive w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-rose-500 via-red-600 to-orange-600 border-2 border-white/80 shadow-[0_0_24px_rgba(239,68,68,0.65)] active:scale-90 transition-transform flex items-center justify-center text-xs font-black tracking-widest text-white">
+          FIRE
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Z-30: CAMERA BANNER -->
+  <div id="cameraBanner" class="is-hidden max-w-[92vw] px-3.5 py-2 rounded-2xl bg-amber-950/90 border border-amber-400/50 backdrop-blur-md shadow-xl flex items-center gap-2.5 text-[11px] text-amber-100">
+    <span>Camera unavailable. Using AR Grid fallback.</span>
+    <button id="retryCamBannerBtn" type="button" class="interactive px-2.5 py-1 rounded-lg bg-cyan-400 text-slate-950 font-black whitespace-nowrap">Tap to Start Camera</button>
+    <button id="dismissCamBannerBtn" type="button" class="interactive px-2 py-1 rounded-lg bg-amber-400/20 text-amber-200 font-bold">OK</button>
+  </div>
+
+  <!-- Z-40: LOBBY OVERLAY -->
+  <div id="lobbyOverlay" class="bg-slate-950/75 backdrop-blur-md">
+    <div class="w-full max-w-sm rounded-3xl bg-slate-900/95 border border-cyan-400/35 p-5 sm:p-6 shadow-2xl space-y-4">
+      <div class="text-center">
+        <div class="text-[10px] font-black tracking-[0.28em] uppercase text-cyan-400">FIELD SYSTEM / AR</div>
+        <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white mt-0.5">LIGHT WAR AR</h1>
+        <p class="text-[11px] text-slate-400 mt-1">LIVE CAMERA · MULTIPLAYER TRAINING</p>
+        <button id="fullscreenLobbyBtn" type="button" class="interactive mt-2 px-3 py-1 rounded-full bg-slate-800 border border-white/20 text-[10px] font-bold text-slate-200">Fullscreen</button>
+      </div>
+
+      <!-- Join / Create Form -->
+      <div id="lobbyForm" class="space-y-3">
+        <input id="nicknameInput" type="text" maxlength="16" value="Operator" placeholder="Enter your nickname"
+          class="interactive w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/15 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400" />
+
+        <div class="flex gap-2">
+          <input id="roomCodeInput" type="text" inputmode="numeric" maxlength="4" placeholder="4-digit code (to join)"
+            class="interactive flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-cyan-400/40 text-center text-sm font-black tracking-[0.2em] text-cyan-300 focus:outline-none" />
+          <button id="joinRoomBtn" type="button" class="interactive px-4 py-2 rounded-xl bg-slate-800 border border-white/20 text-white font-bold text-xs active:scale-95 transition">
+            Join Room
+          </button>
+        </div>
+        <p id="inviteNotice" class="is-hidden text-[10px] leading-relaxed text-cyan-200"></p>
+
+        <button id="createRoomBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 font-black text-sm active:scale-95 transition">
+          Create Room
+        </button>
+
+        <button id="soloTestBtn" type="button" class="interactive w-full py-2 rounded-xl bg-white/10 border border-white/20 text-cyan-200 font-bold text-xs active:scale-95 transition">
+          Quick Solo Test
+        </button>
+
+        <div class="pt-1 flex items-center justify-between text-[11px]">
+          <span id="fbStatusText" class="text-amber-300 font-semibold">Local / Dev Mode</span>
+          <button id="lobbyFbBtn" type="button" class="interactive text-cyan-300 hover:underline font-bold">Firebase Config</button>
+        </div>
+      </div>
+
+      <!-- Waiting Room Roster -->
+      <div id="waitingRoom" class="is-hidden space-y-3">
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-950/80 border border-cyan-400/30">
+          <div>
+            <div class="text-[10px] font-bold tracking-widest uppercase text-slate-400">Room Code</div>
+            <div id="lobbyRoomCode" class="text-2xl font-black tracking-[0.28em] text-cyan-300">0000</div>
+          </div>
+          <div class="flex gap-1.5">
+            <button id="lobbyQrBtn" type="button" class="interactive px-2.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold">Target QR</button>
+            <button id="lobbyInviteQrBtn" type="button" class="interactive px-2.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-bold">Invite QR</button>
+            <button id="copyCodeBtn" type="button" class="interactive px-2.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-bold">Copy</button>
+          </div>
+        </div>
+        <div class="text-[11px] font-bold text-slate-300">Players (<span id="lobbyPlayerCount">1</span>)</div>
+        <div id="lobbyRoster" class="max-h-32 overflow-y-auto space-y-1.5"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="leaveLobbyBtn" type="button" class="interactive py-2.5 rounded-xl bg-slate-800 border border-white/15 text-xs font-bold text-slate-200">Leave</button>
+          <button id="startMatchBtn" type="button" class="interactive py-2.5 rounded-xl bg-emerald-400 text-slate-950 font-black text-xs">Start Match</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFETTI -->
+  <canvas id="confettiCanvas"></canvas>
+
+  <!-- Z-50: MODALS -->
+  <div id="pauseModal" class="modal-overlay is-hidden bg-slate-950/75 backdrop-blur-md">
+    <div class="w-full max-w-xs rounded-3xl bg-slate-900 border border-white/15 p-5 text-center space-y-2.5 shadow-2xl">
+      <h2 class="text-xl font-black tracking-wide">PAUSED</h2>
+      <button id="resumeBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-sm">Resume</button>
+      <button id="pauseRetryCamBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-sm">Retry Camera</button>
+      <button id="pauseQrBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold text-sm">My QR / Target Card</button>
+      <button id="pauseFbBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-slate-800 border border-white/15 text-amber-300 font-bold text-sm">Firebase Config</button>
+      <button id="simHitBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-xs">
+        Simulate Enemy Tag Hit (Dev)
+      </button>
+      <button id="leaveMatchBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-rose-600/85 text-white font-bold text-sm">Leave Room</button>
+    </div>
+  </div>
+
+  <div id="qrModal" class="modal-overlay is-hidden bg-slate-950/85 backdrop-blur-md">
+    <div class="w-full max-w-xs rounded-3xl bg-slate-900 border border-cyan-400/40 p-5 text-center space-y-3 shadow-2xl">
+      <div class="flex gap-2">
+        <button id="qrTargetBtn" type="button" class="interactive qr-mode-btn flex-1 py-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">Target Tag</button>
+        <button id="qrInviteBtn" type="button" class="interactive qr-mode-btn flex-1 py-2 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[11px] font-bold">Invite Friend</button>
+      </div>
+      <div>
+        <div id="qrHeading" class="text-[10px] font-black tracking-[0.22em] uppercase text-cyan-400">Player Target Tag</div>
+        <h3 id="qrCardName" class="text-lg font-black text-white">Operator</h3>
+        <div id="qrCardPayload" class="break-all text-[10px] font-mono text-slate-400">LWAR|0000|player</div>
+      </div>
+      <div class="mx-auto w-48 h-48 rounded-2xl bg-white p-2.5 flex items-center justify-center">
+        <div id="qrDisplay" class="w-full h-full flex items-center justify-center"></div>
+        <div id="qrFallbackText" class="is-hidden text-slate-900 text-xs font-semibold break-words p-2"></div>
+      </div>
+      <p id="qrModalHint" class="text-[10px] leading-relaxed text-slate-300"></p>
+      <div class="flex gap-2">
+        <button id="printQrBtn" type="button" class="interactive flex-1 py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-xs">Print Card</button>
+        <button id="copyInviteLinkBtn" type="button" class="interactive is-hidden flex-1 py-2.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-xs">Copy Link</button>
+        <button id="closeQrBtn" type="button" class="interactive px-4 py-2.5 rounded-xl bg-slate-800 border border-white/15 text-white font-bold text-xs">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="fbModal" class="modal-overlay is-hidden bg-slate-950/85 backdrop-blur-md">
+    <div class="w-full max-w-md rounded-3xl bg-slate-900 border border-amber-400/40 p-5 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-black text-white">Firebase Config</h3>
+        <button id="closeFbBtn" type="button" class="interactive text-xs font-bold text-slate-400 hover:text-white">Close</button>
+      </div>
+      <p class="text-[11px] text-slate-400">Paste your Firebase web config JSON to sync rooms in real time via Firestore (saved in localStorage).</p>
+      <textarea id="fbConfigInput" rows="6" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'
+        class="interactive w-full p-3 rounded-xl bg-slate-950 border border-white/15 text-xs font-mono text-emerald-300 focus:outline-none focus:border-amber-400"></textarea>
+      <div class="flex gap-2">
+        <button id="clearFbBtn" type="button" class="interactive px-3.5 py-2.5 rounded-xl bg-slate-800 border border-white/15 text-slate-300 font-bold text-xs">Clear</button>
+        <button id="saveFbBtn" type="button" class="interactive flex-1 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs">Save & Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="eliminatedModal" class="modal-overlay is-hidden bg-red-950/85 backdrop-blur-md">
+    <div class="w-full max-w-xs rounded-3xl bg-slate-950/95 border-2 border-red-500/70 p-6 text-center space-y-3 shadow-2xl">
+      <div class="text-red-400 text-[10px] font-black tracking-[0.25em] uppercase">Signal Lost</div>
+      <h2 class="text-2xl font-black text-white">YOU WERE ELIMINATED</h2>
+      <p class="text-xs text-red-200">Taken out by <span id="killerName" class="font-extrabold text-white">Enemy</span></p>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="elimLobbyBtn" type="button" class="interactive py-2.5 rounded-xl bg-white/10 border border-white/20 text-white font-bold text-xs">Return to Lobby</button>
+        <button id="elimRematchBtn" type="button" class="interactive py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-black text-xs">Rematch</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="victoryModal" class="modal-overlay is-hidden bg-slate-950/80 backdrop-blur-md">
+    <div class="w-full max-w-xs rounded-3xl bg-slate-900/95 border-2 border-amber-400/70 p-6 text-center space-y-3 shadow-[0_0_40px_rgba(251,191,36,0.35)]">
+      <div class="text-amber-300 text-[10px] font-black tracking-[0.25em] uppercase">Match Complete</div>
+      <h2 class="text-3xl font-black text-white">VICTORY</h2>
+      <p class="text-sm text-amber-200">Winner: <span id="winnerName" class="font-black text-white">Champion</span></p>
+      <div class="text-xs text-slate-300">Eliminations: <span id="winnerKills" class="font-black text-cyan-300">0</span></div>
+      <button id="rematchBtn" type="button" class="interactive w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 text-slate-950 font-black text-sm">Play Again / Rematch</button>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[60] px-3.5 py-1.5 rounded-full bg-slate-900/95 border border-cyan-400/50 text-xs font-bold text-cyan-200 opacity-0 pointer-events-none transition-opacity duration-200"></div>
+
+  <!-- SINGLE PLAIN SCRIPT (NO type="module", NO INLINE onclick) -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const FB_STORAGE_KEY = 'light_war_ar_firebase_cfg_v2';
+      const MAX_HP = 100;
+      const TAG_DAMAGE = 20;
+      const WEAPONS = [
+        { id: 'ak', name: 'AK-47', shortName: 'AK-47', ammo: 30, damage: 18, fireDelay: 115 },
+        { id: 'pistol', name: '9mm Pistol', shortName: 'PISTOL', ammo: 15, damage: 28, fireDelay: 260 },
+        { id: 'shotgun', name: 'Pump Shotgun', shortName: 'SHOTGUN', ammo: 6, damage: 40, fireDelay: 520 }
+      ];
+
+      let db = null;
+      let fbReady = false;
+      let myId = 'p_' + Math.random().toString(36).slice(2, 8);
+      let myName = 'Operator';
+      let roomCode = null;
+      let roomData = null;
+      let roomUnsub = null;
+      let roomSynced = false;
+
+      let weaponIndex = 0;
+      let localAmmo = WEAPONS[0].ammo;
+      const weaponAmmo = Object.fromEntries(WEAPONS.map((weapon) => [weapon.id, weapon.ammo]));
+      let localHp = MAX_HP;
+      let isADS = false;
+      let isReloading = false;
+      let cameraStream = null;
+      let cameraActive = false;
+      let qrTimerId = null;
+      let matchTimerId = null;
+      let lockedEnemyId = null;
+      let currentInviteUrl = null;
+      let invitedRoomCode = null;
+      let confettiRaf = null;
+      let lastFireMs = 0;
+
+      // DOM helper
+      const $ = (id) => document.getElementById(id);
+
+      const qrCanvas = $('qrCanvas');
+      const qrCtx = qrCanvas ? qrCanvas.getContext('2d', { willReadFrequently: true }) : null;
+
+      const show = (el) => { if (el) el.classList.remove('is-hidden'); };
+      const hide = (el) => { if (el) el.classList.add('is-hidden'); };
+
+      let toastTimer = null;
+      function toast(msg) {
+        const t = $('toast');
+        if (!t) return;
+        t.textContent = msg;
+        t.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { t.style.opacity = '0'; }, 2200);
+      }
+
+      function updateFullscreenButtons() {
+        const isFullscreen = Boolean(document.fullscreenElement);
+        const label = isFullscreen ? 'Exit Fullscreen' : 'Fullscreen';
+        ['fullscreenLobbyBtn', 'fullscreenHudBtn'].forEach((id) => {
+          const button = $(id);
+          if (button) button.textContent = id === 'fullscreenHudBtn' ? (isFullscreen ? 'EXIT' : 'FS') : label;
+        });
+      }
+
+      async function toggleFullscreen() {
+        try {
+          if (document.fullscreenElement) {
+            await document.exitFullscreen();
+          } else if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen();
+          } else {
+            toast('Fullscreen is not supported by this browser');
+          }
+        } catch (e) {
+          console.warn('Fullscreen toggle failed:', e);
+          toast('Could not change fullscreen mode');
+        }
+      }
+
+      // ---- Web Audio SFX (Safely Guarded) ----
+      let audioCtx = null;
+      function unlockAudio() {
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) audioCtx = new AC();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+        } catch (e) { console.warn('Audio unlock skipped:', e); }
+      }
+
+      function playTone(f1, f2, dur, type, vol) {
+        try {
+          unlockAudio();
+          if (!audioCtx) return;
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = type || 'sine';
+          osc.frequency.setValueAtTime(f1, now);
+          osc.frequency.exponentialRampToValueAtTime(f2, now + dur);
+          gain.gain.setValueAtTime(vol || 0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + dur + 0.01);
+        } catch (e) { console.warn(e); }
+      }
+
+      const sfx = {
+        gunshot(weaponId) {
+          unlockAudio();
+          if (!audioCtx) return;
+          const profiles = {
+            ak: { crack: 0.038, body: 0.19, tail: 0.07, cutoff: 430, pitch: 92, endPitch: 42, thump: 0.15 },
+            pistol: { crack: 0.026, body: 0.12, tail: 0.045, cutoff: 700, pitch: 132, endPitch: 58, thump: 0.1 },
+            shotgun: { crack: 0.05, body: 0.26, tail: 0.1, cutoff: 310, pitch: 68, endPitch: 30, thump: 0.22 }
+          };
+          const profile = profiles[weaponId] || profiles.ak;
+          const now = audioCtx.currentTime;
+          const noise = (duration, filterType, cutoff, volume, delay) => {
+            const length = Math.floor(audioCtx.sampleRate * duration);
+            const buffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
+            const samples = buffer.getChannelData(0);
+            for (let i = 0; i < length; i++) {
+              samples[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 1.7);
+            }
+            const source = audioCtx.createBufferSource();
+            const filter = audioCtx.createBiquadFilter();
+            const gain = audioCtx.createGain();
+            const startAt = now + delay;
+            source.buffer = buffer;
+            filter.type = filterType;
+            filter.frequency.setValueAtTime(cutoff, startAt);
+            gain.gain.setValueAtTime(volume, startAt);
+            gain.gain.exponentialRampToValueAtTime(0.001, startAt + duration);
+            source.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            source.start(startAt);
+          };
+
+          noise(profile.crack, 'highpass', 1900, 0.2, 0);
+          noise(profile.body, 'lowpass', profile.cutoff, 0.34, 0);
+          noise(profile.tail, 'highpass', 2800, 0.08, profile.body * 0.42);
+
+          const thump = audioCtx.createOscillator();
+          const thumpGain = audioCtx.createGain();
+          thump.type = 'sine';
+          thump.frequency.setValueAtTime(profile.pitch, now);
+          thump.frequency.exponentialRampToValueAtTime(profile.endPitch, now + profile.body * 0.72);
+          thumpGain.gain.setValueAtTime(profile.thump, now);
+          thumpGain.gain.exponentialRampToValueAtTime(0.001, now + profile.body);
+          thump.connect(thumpGain);
+          thumpGain.connect(audioCtx.destination);
+          thump.start(now);
+          thump.stop(now + profile.body + 0.01);
+        },
+        empty() { playTone(860, 300, 0.035, 'square', 0.08); },
+        reload() {
+          playTone(420, 220, 0.08, 'triangle', 0.14);
+          setTimeout(() => playTone(620, 920, 0.08, 'triangle', 0.14), 240);
+        },
+        hit() { playTone(1480, 980, 0.055, 'sine', 0.18); },
+        elim() {
+          [523, 659, 784].forEach((f, i) => setTimeout(() => playTone(f, f, 0.2, 'triangle', 0.16), i * 70));
+        },
+        victory() {
+          [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, f, 0.35, 'triangle', 0.18), i * 100));
+        }
+      };
+
+      // ---- Firebase Compat Init (Safely Guarded) ----
+      function initFirebase() {
+        const statusEl = $('fbStatusText');
+        let cfg = null;
+        try {
+          const raw = localStorage.getItem(FB_STORAGE_KEY);
+          if (raw) cfg = JSON.parse(raw);
+        } catch (e) { console.warn(e); }
+
+        if (!cfg || !cfg.apiKey) {
+          fbReady = false;
+          db = null;
+          if (statusEl) {
+            statusEl.textContent = 'Local / Dev Mode';
+            statusEl.className = 'text-amber-300 font-semibold';
+          }
+          return;
+        }
+
+        if (typeof window.firebase === 'undefined' || !window.firebase.firestore) {
+          fbReady = false;
+          if (statusEl) {
+            statusEl.textContent = 'Firebase CDN Blocked (Local Mode)';
+            statusEl.className = 'text-amber-300 font-semibold';
+          }
+          return;
+        }
+
+        try {
+          if (!window.firebase.apps || window.firebase.apps.length === 0) {
+            window.firebase.initializeApp(cfg);
+          }
+          db = window.firebase.firestore();
+          fbReady = true;
+          if (statusEl) {
+            statusEl.textContent = 'Firestore Online';
+            statusEl.className = 'text-emerald-400 font-semibold';
+          }
+        } catch (e) {
+          console.warn('Firebase init failed:', e);
+          fbReady = false;
+          db = null;
+          if (statusEl) {
+            statusEl.textContent = 'Firebase Error (Local Mode)';
+            statusEl.className = 'text-rose-400 font-semibold';
+          }
+        }
+      }
+
+      function getRoomDoc(code) {
+        return db.collection('light_war_ar_rooms').doc(code);
+      }
+
+      // ---- Camera (iPhone Safari Safe) ----
+      async function startCamera() {
+        const video = $('cameraVideo');
+        const grid = $('gridBg');
+        const banner = $('cameraBanner');
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          cameraActive = false;
+          if (video) video.style.display = 'none';
+          if (grid) grid.style.opacity = '1';
+          show(banner);
+          return;
+        }
+
+        try {
+          stopCamera();
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          });
+          cameraStream = stream;
+          video.setAttribute('autoplay', '');
+          video.setAttribute('playsinline', '');
+          video.setAttribute('muted', '');
+          video.muted = true;
+          video.srcObject = stream;
+          video.style.display = 'block';
+          await video.play();
+          if (grid) grid.style.opacity = '0';
+          hide(banner);
+          cameraActive = true;
+        } catch (e) {
+          console.warn('Camera fallback:', e);
+          cameraActive = false;
+          if (video) video.style.display = 'none';
+          if (grid) grid.style.opacity = '1';
+          show(banner);
+          toast('Using AR Grid (tap banner to retry camera)');
+        }
+      }
+
+      function stopCamera() {
+        if (cameraStream) {
+          try { cameraStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+          cameraStream = null;
+        }
+        cameraActive = false;
+        const video = $('cameraVideo');
+        const grid = $('gridBg');
+        if (video) {
+          video.srcObject = null;
+          video.style.display = 'none';
+        }
+        if (grid) grid.style.opacity = '1';
+      }
+
+      // ---- QR Scanning (~10fps, Guarded) ----
+      function parseQrPayload(txt) {
+        if (!txt) return null;
+        const parts = txt.trim().split('|');
+        if (parts.length !== 3 || parts[0] !== 'LWAR') return null;
+        return { room: parts[1], pid: parts[2] };
+      }
+
+      function setQrLock(state, label) {
+        const box = $('targetBox');
+        const pill = $('qrStatusPill');
+        const readout = $('qrLockReadout');
+        if (box) {
+          box.classList.toggle('locked', state === 'locked');
+          box.classList.toggle('invalid', state === 'invalid');
+        }
+        if (pill) pill.textContent = label;
+        if (readout) {
+          readout.textContent = state === 'locked'
+            ? 'LOCKED: ' + label
+            : state === 'invalid'
+              ? 'INVALID TAG: ' + label
+              : 'No QR Lock';
+        }
+      }
+
+      function startQrLoop() {
+        clearTimeout(qrTimerId);
+        const tick = () => {
+          if (!roomData || roomData.status !== 'playing') return;
+          const video = $('cameraVideo');
+          if (cameraActive && qrCtx && video && video.readyState >= 2 && typeof window.jsQR !== 'undefined') {
+            try {
+              const vw = video.videoWidth;
+              const vh = video.videoHeight;
+              const size = Math.min(vw, vh) * 0.36;
+              qrCtx.drawImage(video, (vw - size) / 2, (vh - size) / 2, size, size, 0, 0, 160, 160);
+              const img = qrCtx.getImageData(0, 0, 160, 160);
+              const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+              if (code && code.data) {
+                const parsed = parseQrPayload(code.data);
+                if (!parsed) {
+                  lockedEnemyId = null;
+                  setQrLock('invalid', 'BAD TAG');
+                } else if (parsed.room !== roomCode) {
+                  lockedEnemyId = null;
+                  setQrLock('invalid', 'WRONG ROOM');
+                } else if (parsed.pid === myId) {
+                  lockedEnemyId = null;
+                  setQrLock('invalid', 'SELF TAG');
+                } else {
+                  const target = roomData.players && roomData.players[parsed.pid];
+                  if (!target || !target.alive) {
+                    lockedEnemyId = null;
+                    setQrLock('invalid', 'ELIMINATED');
+                  } else {
+                    lockedEnemyId = target.id;
+                    setQrLock('locked', target.name + ' (' + target.hp + ')');
+                  }
+                }
+              } else {
+                lockedEnemyId = null;
+                setQrLock('none', 'SCAN QR TAG');
+              }
+            } catch (e) {
+              console.warn('QR scan error:', e);
+            }
+          } else {
+            lockedEnemyId = null;
+            setQrLock('none', 'SCAN QR TAG');
+          }
+          qrTimerId = setTimeout(tick, 100);
+        };
+        tick();
+      }
+
+      // ---- QR Cards ----
+      function renderQrCode(payload) {
+        const display = $('qrDisplay');
+        const fallback = $('qrFallbackText');
+        display.innerHTML = '';
+        if (typeof window.QRCode !== 'function') {
+          hide(display);
+          show(fallback);
+          fallback.textContent = 'QR generator is unavailable. Check your internet connection and reload.';
+          return false;
+        }
+        try {
+          show(display);
+          hide(fallback);
+          new window.QRCode(display, {
+            text: payload,
+            width: 168,
+            height: 168,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: window.QRCode.CorrectLevel.M
+          });
+          return true;
+        } catch (e) {
+          console.warn('QR generation failed:', e);
+          hide(display);
+          show(fallback);
+          fallback.textContent = 'QR generation failed. Check your connection and try again.';
+          return false;
+        }
+      }
+
+      function getInviteUrl() {
+        if (!roomSynced || !fbReady || !db || !roomCode || !/^\d{4}$/.test(roomCode) || window.location.protocol !== 'https:') return null;
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', roomCode);
+        return url.toString();
+      }
+
+      function renderQrModal(mode) {
+        const isInvite = mode === 'invite';
+        const heading = $('qrHeading');
+        const cardName = $('qrCardName');
+        const cardPayload = $('qrCardPayload');
+        const hint = $('qrModalHint');
+        const fallback = $('qrFallbackText');
+        const printButton = $('printQrBtn');
+        const copyButton = $('copyInviteLinkBtn');
+        printButton.textContent = isInvite ? 'Print Invite' : 'Print Card';
+        $('qrTargetBtn').classList.toggle('active', !isInvite);
+        $('qrInviteBtn').classList.toggle('active', isInvite);
+        hide(copyButton);
+        currentInviteUrl = null;
+
+        if (isInvite) {
+          heading.textContent = 'Invite a Friend';
+          cardName.textContent = roomCode && /^\d{4}$/.test(roomCode) ? 'Room ' + roomCode : 'Room Invite';
+          currentInviteUrl = getInviteUrl();
+          if (!currentInviteUrl) {
+            hide($('qrDisplay'));
+            show(fallback);
+            fallback.textContent = 'Invite QR unavailable';
+            cardPayload.textContent = 'No join link is available';
+            hint.textContent = window.location.protocol !== 'https:'
+              ? 'Host this game on an HTTPS website to make a link friends can open. A local file or localhost link cannot be shared.'
+              : !fbReady || !db
+                ? 'Connect Firebase first. Both players need the same Firebase project to join a real room.'
+                : 'Create or join a 4-digit room before making an invite.';
+            printButton.disabled = true;
+            return;
+          }
+          cardPayload.textContent = currentInviteUrl;
+          hint.textContent = 'Friends can scan this link to fill in the room code. They must connect to the same Firebase project, then tap Join Room.';
+        } else {
+          heading.textContent = 'Player Target Tag';
+          cardName.textContent = myName;
+          cardPayload.textContent = 'LWAR|' + (roomCode || '0000') + '|' + myId;
+          hint.textContent = 'Let your opponent scan this tag during the match to lock on to you.';
+        }
+
+        const payload = isInvite ? currentInviteUrl : cardPayload.textContent;
+        const generated = renderQrCode(payload);
+        printButton.disabled = !generated;
+        if (isInvite) show(copyButton);
+        if (!generated) hint.textContent = 'The QR image could not be generated. Check your connection and reload the page.';
+      }
+
+      function openQrModal(mode) {
+        renderQrModal(mode || 'target');
+        show($('qrModal'));
+      }
+
+      async function copyInviteLink() {
+        if (!currentInviteUrl) return;
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(currentInviteUrl);
+          } else {
+            const input = document.createElement('textarea');
+            input.value = currentInviteUrl;
+            input.style.position = 'fixed';
+            input.style.opacity = '0';
+            document.body.appendChild(input);
+            input.select();
+            let copied = false;
+            try {
+              copied = document.execCommand('copy');
+            } finally {
+              input.remove();
+            }
+            if (!copied) throw new Error('Clipboard copy was rejected');
+          }
+          toast('Invite link copied');
+        } catch (e) {
+          console.warn('Invite link copy failed:', e);
+          toast('Could not copy the invite link');
+        }
+      }
+
+      // ---- HUD Updates ----
+      function updateAmmoUI() {
+        const weapon = WEAPONS[weaponIndex];
+        const s = $('sightAmmo');
+        const h = $('hudAmmo');
+        const weaponName = $('weaponName');
+        if (s) {
+          s.textContent = String(localAmmo);
+          s.classList.toggle('low', localAmmo <= 3);
+        }
+        if (h) h.textContent = localAmmo + '/' + weapon.ammo;
+        if (weaponName) weaponName.textContent = weapon.shortName;
+        ['ak', 'pistol', 'shotgun'].forEach((id) => {
+          const visual = $(id + 'Visual');
+          if (visual) visual.classList.toggle('active', id === weapon.id);
+        });
+        $('weaponRig').dataset.weapon = weapon.id;
+      }
+
+      function resetWeapons() {
+        weaponIndex = 0;
+        WEAPONS.forEach((weapon) => { weaponAmmo[weapon.id] = weapon.ammo; });
+        localAmmo = WEAPONS[weaponIndex].ammo;
+        updateAmmoUI();
+      }
+
+      function switchWeapon() {
+        if (isReloading) return;
+        weaponAmmo[WEAPONS[weaponIndex].id] = localAmmo;
+        weaponIndex = (weaponIndex + 1) % WEAPONS.length;
+        localAmmo = weaponAmmo[WEAPONS[weaponIndex].id];
+        updateAmmoUI();
+        const weapon = WEAPONS[weaponIndex];
+        toast(weapon.name + ' · ' + weapon.ammo + ' rounds · ' + weapon.damage + ' damage');
+      }
+
+      function updateHpUI(hp) {
+        const pct = Math.max(0, Math.min(100, hp));
+        const fill = $('hpBarFill');
+        const label = $('hpLabel');
+        if (fill) {
+          fill.style.width = pct + '%';
+          fill.className = pct <= 30
+            ? 'h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-150'
+            : 'h-full bg-gradient-to-r from-emerald-500 to-cyan-300 transition-all duration-150';
+        }
+        if (label) label.textContent = String(pct);
+      }
+
+      function renderPlayerBars() {
+        const container = $('hudPlayerBars');
+        if (!container) return;
+        const list = Object.values((roomData && roomData.players) || {});
+        container.innerHTML = list.map((p) => {
+          const pct = Math.max(0, Math.min(100, p.hp));
+          const col = !p.alive ? 'bg-slate-600' : pct <= 30 ? 'bg-rose-500' : 'bg-emerald-400';
+          return '<div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-950/75 border border-white/15 text-[10px]">' +
+            '<span class="font-bold max-w-[68px] truncate ' + (p.alive ? 'text-white' : 'text-slate-400 line-through') + '">' + p.name + '</span>' +
+            '<div class="w-10 h-1.5 rounded-full bg-white/15 overflow-hidden"><div class="h-full ' + col + '" style="width:' + pct + '%"></div></div>' +
+            '<span class="font-black tabular-nums">' + p.hp + '</span>' +
+          '</div>';
+        }).join('');
+      }
+
+      function renderLobbyWaiting() {
+        hide($('lobbyForm'));
+        show($('waitingRoom'));
+        $('lobbyRoomCode').textContent = roomData.code;
+        const players = Object.values(roomData.players || {});
+        $('lobbyPlayerCount').textContent = String(players.length);
+        $('lobbyRoster').innerHTML = players.map((p) =>
+          '<div class="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-xs">' +
+            '<span class="font-bold text-white">' + p.name + '</span>' +
+            '<span class="text-[10px] text-emerald-400 font-bold">READY</span>' +
+          '</div>'
+        ).join('');
+      }
+
+      function startMatchTimer() {
+        clearInterval(matchTimerId);
+        matchTimerId = setInterval(() => {
+          if (!roomData || !roomData.startedAt) return;
+          const sec = Math.max(0, Math.floor((Date.now() - roomData.startedAt) / 1000));
+          const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+          const ss = String(sec % 60).padStart(2, '0');
+          $('hudTimer').textContent = mm + ':' + ss;
+        }, 500);
+      }
+
+      // ---- Room Flow ----
+      async function createRoom() {
+        unlockAudio();
+        roomSynced = false;
+        myName = ($('nicknameInput').value || '').trim() || 'Operator';
+        roomCode = String(Math.floor(1000 + Math.random() * 9000));
+        const me = { id: myId, name: myName, hp: MAX_HP, kills: 0, alive: true, eliminatedBy: '', lastHitAt: 0 };
+        roomData = {
+          code: roomCode,
+          status: 'lobby',
+          startedAt: null,
+          hostId: myId,
+          winnerName: '',
+          winnerKills: 0,
+          players: { [myId]: me }
+        };
+        if (fbReady && db) {
+          try {
+            await getRoomDoc(roomCode).set(roomData);
+            roomSynced = true;
+            subscribeRoom(roomCode);
+          } catch (e) {
+            console.warn(e);
+            toast('Firestore write failed — local lobby');
+            renderLobbyWaiting();
+          }
+        } else {
+          renderLobbyWaiting();
+        }
+      }
+
+      function updateInviteNotice() {
+        if (!invitedRoomCode) return;
+        const notice = $('inviteNotice');
+        show(notice);
+        notice.textContent = fbReady
+          ? 'Invite loaded for room ' + invitedRoomCode + '. Enter a nickname and tap Join Room.'
+          : 'Invite loaded for room ' + invitedRoomCode + '. Connect to the host’s Firebase project to join.';
+      }
+
+      function loadRoomInvite() {
+        const code = new URLSearchParams(window.location.search).get('room');
+        if (!code) return;
+        if (!/^\d{4}$/.test(code)) {
+          show($('inviteNotice'));
+          $('inviteNotice').textContent = 'This room invite has an invalid code.';
+          return;
+        }
+        invitedRoomCode = code;
+        $('roomCodeInput').value = code;
+        updateInviteNotice();
+      }
+
+      async function joinRoom() {
+        unlockAudio();
+        const code = ($('roomCodeInput').value || '').trim();
+        if (code.length !== 4) return toast('Enter a 4-digit room code');
+        roomSynced = false;
+        myName = ($('nicknameInput').value || '').trim() || 'Operator';
+        if (!fbReady || !db) {
+          toast('Firebase is required to join a real room');
+          openFbModal();
+          return;
+        }
+        try {
+          const snap = await getRoomDoc(code).get();
+          if (!snap.exists) return toast('Room ' + code + ' not found');
+          roomCode = code;
+          const payload = {};
+          payload['players.' + myId] = { id: myId, name: myName, hp: MAX_HP, kills: 0, alive: true, eliminatedBy: '', lastHitAt: 0 };
+          await getRoomDoc(code).update(payload);
+          roomSynced = true;
+          subscribeRoom(code);
+        } catch (e) {
+          console.warn(e);
+          toast('Failed to join room');
+        }
+      }
+
+      function subscribeRoom(code) {
+        if (roomUnsub) {
+          try { roomUnsub(); } catch (e) {}
+          roomUnsub = null;
+        }
+        roomUnsub = getRoomDoc(code).onSnapshot((snap) => {
+          if (!snap.exists) return;
+          const prevHp = localHp;
+          roomData = snap.data();
+          const me = roomData.players && roomData.players[myId];
+          if (me) {
+            if (me.hp < prevHp && roomData.status === 'playing') {
+              $('damageFlash').classList.add('active');
+              setTimeout(() => $('damageFlash').classList.remove('active'), 160);
+              sfx.hit();
+            }
+            localHp = me.hp;
+            updateHpUI(me.hp);
+          }
+
+          if (roomData.status === 'lobby') {
+            stopConfetti();
+            hide($('victoryModal'));
+            hide($('eliminatedModal'));
+            hide($('hudLayer'));
+            show($('lobbyOverlay'));
+            renderLobbyWaiting();
+          } else if (roomData.status === 'playing') {
+            hide($('lobbyOverlay'));
+            show($('hudLayer'));
+            $('hudRoomCode').textContent = roomData.code;
+            renderPlayerBars();
+            startMatchTimer();
+            startQrLoop();
+            if (me && !me.alive) {
+              $('killerName').textContent = me.eliminatedBy || 'Opponent';
+              show($('eliminatedModal'));
+            }
+            const arr = Object.values(roomData.players || {});
+            const alive = arr.filter((p) => p.alive);
+            if (arr.length >= 2 && alive.length === 1 && roomData.hostId === myId && fbReady && db) {
+              getRoomDoc(roomCode).update({
+                status: 'ended',
+                winnerName: alive[0].name,
+                winnerKills: alive[0].kills || 0
+              }).catch(() => {});
+            }
+          } else if (roomData.status === 'ended') {
+            showVictory(roomData.winnerName || 'Champion', roomData.winnerKills || 0);
+          }
+        }, (err) => console.warn('Snapshot error:', err));
+      }
+
+      async function startMatch() {
+        unlockAudio();
+        resetWeapons();
+        localHp = MAX_HP;
+        updateHpUI(MAX_HP);
+        hide($('eliminatedModal'));
+        hide($('victoryModal'));
+        await startCamera();
+
+        if (fbReady && db && roomCode && roomCode !== 'SOLO') {
+          try {
+            const players = Object.assign({}, (roomData && roomData.players) || {});
+            Object.keys(players).forEach((k) => {
+              players[k] = Object.assign({}, players[k], { hp: MAX_HP, kills: 0, alive: true, eliminatedBy: '', lastHitAt: 0 });
+            });
+            await getRoomDoc(roomCode).update({ status: 'playing', startedAt: Date.now(), players: players });
+          } catch (e) { console.warn(e); }
+        } else {
+          if (!roomData) {
+            roomCode = roomCode || 'SOLO';
+            roomData = {
+              code: roomCode,
+              status: 'playing',
+              startedAt: Date.now(),
+              hostId: myId,
+              players: { [myId]: { id: myId, name: myName, hp: MAX_HP, kills: 0, alive: true, eliminatedBy: '' } }
+            };
+          } else {
+            roomData.status = 'playing';
+            roomData.startedAt = Date.now();
+            if (roomData.players && roomData.players[myId]) {
+              roomData.players[myId].hp = MAX_HP;
+              roomData.players[myId].alive = true;
+              roomData.players[myId].eliminatedBy = '';
+            }
+          }
+          hide($('lobbyOverlay'));
+          show($('hudLayer'));
+          $('hudRoomCode').textContent = roomData.code;
+          renderPlayerBars();
+          startMatchTimer();
+          startQrLoop();
+        }
+      }
+
+      function startSoloTest() {
+        unlockAudio();
+        myName = ($('nicknameInput').value || '').trim() || 'Operator';
+        roomCode = 'SOLO';
+        roomData = {
+          code: 'SOLO',
+          status: 'playing',
+          startedAt: Date.now(),
+          hostId: myId,
+          players: { [myId]: { id: myId, name: myName, hp: MAX_HP, kills: 0, alive: true, eliminatedBy: '' } }
+        };
+        resetWeapons();
+        localHp = MAX_HP;
+        updateHpUI(MAX_HP);
+        hide($('lobbyOverlay'));
+        hide($('eliminatedModal'));
+        hide($('victoryModal'));
+        show($('hudLayer'));
+        $('hudRoomCode').textContent = 'SOLO';
+        renderPlayerBars();
+        startCamera();
+        startMatchTimer();
+        startQrLoop();
+      }
+
+      function returnToLobby() {
+        clearInterval(matchTimerId);
+        clearTimeout(qrTimerId);
+        stopCamera();
+        stopConfetti();
+        if (roomUnsub) {
+          try { roomUnsub(); } catch (e) {}
+          roomUnsub = null;
+        }
+        hide($('pauseModal'));
+        hide($('eliminatedModal'));
+        hide($('victoryModal'));
+        hide($('hudLayer'));
+        hide($('waitingRoom'));
+        show($('lobbyForm'));
+        show($('lobbyOverlay'));
+      }
+
+      // ---- Combat ----
+      function reloadWeapon() {
+        const weapon = WEAPONS[weaponIndex];
+        if (isReloading || localAmmo === weapon.ammo) return;
+        isReloading = true;
+        sfx.reload();
+        $('weaponRig').classList.add('reloading');
+        setTimeout(() => {
+          localAmmo = weapon.ammo;
+          weaponAmmo[weapon.id] = localAmmo;
+          isReloading = false;
+          $('weaponRig').classList.remove('reloading');
+          updateAmmoUI();
+        }, 800);
+      }
+
+      async function fireWeapon() {
+        const now = Date.now();
+        const weapon = WEAPONS[weaponIndex];
+        if (now - lastFireMs < weapon.fireDelay) return;
+        lastFireMs = now;
+
+        const me = roomData && roomData.players && roomData.players[myId];
+        if (!roomData || roomData.status !== 'playing' || (me && !me.alive) || isReloading) return;
+        if (localAmmo <= 0) {
+          sfx.empty();
+          return reloadWeapon();
+        }
+
+        localAmmo -= 1;
+        weaponAmmo[weapon.id] = localAmmo;
+        updateAmmoUI();
+        sfx.gunshot(weapon.id);
+
+        const muzzle = $('muzzleFlash');
+        const rig = $('weaponRig');
+        const tracer = document.createElement('div');
+        tracer.className = 'bullet-tracer';
+        $('arStage').appendChild(tracer);
+        setTimeout(() => tracer.remove(), 180);
+        muzzle.classList.add('flash');
+        setTimeout(() => muzzle.classList.remove('flash'), 65);
+        rig.classList.remove('recoil');
+        void rig.offsetWidth;
+        rig.classList.add('recoil');
+        document.body.classList.remove('shake-screen');
+        void document.body.offsetWidth;
+        document.body.classList.add('shake-screen');
+
+        if (lockedEnemyId && roomData.players && roomData.players[lockedEnemyId] && roomData.players[lockedEnemyId].alive) {
+          const target = roomData.players[lockedEnemyId];
+          const nextHp = Math.max(0, target.hp - weapon.damage);
+          const hm = $('hitmarker');
+          const impact = $('impactFx');
+          const blood = $('bloodFx');
+          hm.classList.add('show');
+          setTimeout(() => hm.classList.remove('show'), 120);
+          sfx.hit();
+          blood.classList.remove('show');
+          void blood.offsetWidth;
+          blood.classList.add('show');
+          setTimeout(() => blood.classList.remove('show'), 360);
+          impact.textContent = '-' + weapon.damage;
+          impact.classList.remove('show');
+          void impact.offsetWidth;
+          impact.classList.add('show');
+          setTimeout(() => impact.classList.remove('show'), 400);
+
+          if (fbReady && db && roomCode && roomCode !== 'SOLO') {
+            const updates = {};
+            updates['players.' + lockedEnemyId + '.hp'] = nextHp;
+            updates['players.' + lockedEnemyId + '.lastHitAt'] = Date.now();
+            if (nextHp === 0) {
+              sfx.elim();
+              updates['players.' + lockedEnemyId + '.alive'] = false;
+              updates['players.' + lockedEnemyId + '.eliminatedBy'] = myName;
+              updates['players.' + myId + '.kills'] = ((me && me.kills) || 0) + 1;
+              toast('Eliminated ' + target.name + '!');
+            }
+            getRoomDoc(roomCode).update(updates).catch((e) => console.warn(e));
+          }
+        }
+      }
+
+      async function simulateEnemyTagHit() {
+        const me = roomData && roomData.players && roomData.players[myId];
+        if (!me || !me.alive || !roomData || roomData.status !== 'playing') return;
+        hide($('pauseModal'));
+        const nextHp = Math.max(0, me.hp - TAG_DAMAGE);
+        $('damageFlash').classList.add('active');
+        setTimeout(() => $('damageFlash').classList.remove('active'), 160);
+        sfx.hit();
+        localHp = nextHp;
+        me.hp = nextHp;
+        updateHpUI(nextHp);
+        renderPlayerBars();
+
+        if (fbReady && db && roomCode && roomCode !== 'SOLO') {
+          const u = {};
+          u['players.' + myId + '.hp'] = nextHp;
+          u['players.' + myId + '.lastHitAt'] = Date.now();
+          if (nextHp === 0) {
+            u['players.' + myId + '.alive'] = false;
+            u['players.' + myId + '.eliminatedBy'] = 'Dev Tag Sim';
+          }
+          getRoomDoc(roomCode).update(u).catch(() => {});
+        } else if (nextHp === 0) {
+          me.alive = false;
+          sfx.elim();
+          $('killerName').textContent = 'Dev Tag Sim';
+          show($('eliminatedModal'));
+        } else {
+          toast('Hit simulated! HP: ' + nextHp);
+        }
+      }
+
+      // ---- Victory & Confetti ----
+      function showVictory(name, kills) {
+        clearInterval(matchTimerId);
+        hide($('eliminatedModal'));
+        $('winnerName').textContent = name;
+        $('winnerKills').textContent = String(kills);
+        show($('victoryModal'));
+        sfx.victory();
+
+        const c = $('confettiCanvas');
+        const cx = c.getContext('2d');
+        c.width = window.innerWidth;
+        c.height = window.innerHeight;
+        const cols = ['#22d3ee', '#10b981', '#fbbf24', '#f43f5e', '#ffffff'];
+        const pts = Array.from({ length: 85 }, () => ({
+          x: Math.random() * c.width,
+          y: Math.random() * -c.height,
+          w: 6 + Math.random() * 6,
+          h: 8 + Math.random() * 6,
+          vy: 2.5 + Math.random() * 3.5,
+          vx: (Math.random() - 0.5) * 2.2,
+          col: cols[Math.floor(Math.random() * cols.length)]
+        }));
+
+        const draw = () => {
+          cx.clearRect(0, 0, c.width, c.height);
+          pts.forEach((p) => {
+            p.y += p.vy;
+            p.x += p.vx;
+            if (p.y > c.height + 20) p.y = -20;
+            cx.fillStyle = p.col;
+            cx.fillRect(p.x, p.y, p.w, p.h);
+          });
+          confettiRaf = requestAnimationFrame(draw);
+        };
+        cancelAnimationFrame(confettiRaf);
+        draw();
+      }
+
+      function stopConfetti() {
+        cancelAnimationFrame(confettiRaf);
+        const c = $('confettiCanvas');
+        if (c) {
+          const cx = c.getContext('2d');
+          if (cx) cx.clearRect(0, 0, c.width, c.height);
+        }
+      }
+
+      // ---- Bind Every Event Listener Cleanly ----
+      $('createRoomBtn').addEventListener('click', createRoom);
+      $('joinRoomBtn').addEventListener('click', joinRoom);
+      $('soloTestBtn').addEventListener('click', startSoloTest);
+      $('startMatchBtn').addEventListener('click', startMatch);
+      $('leaveLobbyBtn').addEventListener('click', returnToLobby);
+
+      $('copyCodeBtn').addEventListener('click', () => {
+        const inp = document.createElement('input');
+        inp.value = roomCode || '';
+        document.body.appendChild(inp);
+        inp.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(inp);
+        toast('Room code copied');
+      });
+
+      // Instant mobile Fire using pointerdown
+      $('fireBtn').addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        fireWeapon();
+      });
+
+      $('adsBtn').addEventListener('click', () => {
+        isADS = !isADS;
+        $('weaponRig').classList.toggle('ads', isADS);
+        $('adsBtn').classList.toggle('active', isADS);
+      });
+
+      $('reloadBtn').addEventListener('click', reloadWeapon);
+      $('weaponBtn').addEventListener('click', switchWeapon);
+      $('fullscreenLobbyBtn').addEventListener('click', toggleFullscreen);
+      $('fullscreenHudBtn').addEventListener('click', toggleFullscreen);
+      document.addEventListener('fullscreenchange', updateFullscreenButtons);
+
+      $('pauseBtn').addEventListener('click', () => show($('pauseModal')));
+      $('resumeBtn').addEventListener('click', () => hide($('pauseModal')));
+      $('pauseRetryCamBtn').addEventListener('click', () => {
+        hide($('pauseModal'));
+        startCamera();
+      });
+      $('simHitBtn').addEventListener('click', simulateEnemyTagHit);
+      $('leaveMatchBtn').addEventListener('click', returnToLobby);
+
+      $('retryCamBannerBtn').addEventListener('click', startCamera);
+      $('dismissCamBannerBtn').addEventListener('click', () => hide($('cameraBanner')));
+
+      $('hudQrBtn').addEventListener('click', openQrModal);
+      $('lobbyQrBtn').addEventListener('click', openQrModal);
+      $('lobbyInviteQrBtn').addEventListener('click', () => openQrModal('invite'));
+      $('pauseQrBtn').addEventListener('click', openQrModal);
+      $('qrTargetBtn').addEventListener('click', () => renderQrModal('target'));
+      $('qrInviteBtn').addEventListener('click', () => renderQrModal('invite'));
+      $('closeQrBtn').addEventListener('click', () => hide($('qrModal')));
+      $('printQrBtn').addEventListener('click', () => window.print());
+      $('copyInviteLinkBtn').addEventListener('click', copyInviteLink);
+
+      const openFbModal = () => {
+        try { $('fbConfigInput').value = localStorage.getItem(FB_STORAGE_KEY) || ''; } catch (e) {}
+        show($('fbModal'));
+      };
+      $('lobbyFbBtn').addEventListener('click', openFbModal);
+      $('pauseFbBtn').addEventListener('click', openFbModal);
+      $('closeFbBtn').addEventListener('click', () => hide($('fbModal')));
+      $('clearFbBtn').addEventListener('click', () => {
+        try { localStorage.removeItem(FB_STORAGE_KEY); } catch (e) {}
+        $('fbConfigInput').value = '';
+        initFirebase();
+        updateInviteNotice();
+        toast('Firebase config cleared');
+      });
+      $('saveFbBtn').addEventListener('click', () => {
+        try {
+          const parsed = JSON.parse(($('fbConfigInput').value || '').trim());
+          localStorage.setItem(FB_STORAGE_KEY, JSON.stringify(parsed));
+          hide($('fbModal'));
+          initFirebase();
+          updateInviteNotice();
+          toast('Firebase config saved');
+        } catch (e) {
+          toast('Invalid JSON format');
+        }
+      });
+
+      $('elimLobbyBtn').addEventListener('click', returnToLobby);
+      $('elimRematchBtn').addEventListener('click', startMatch);
+      $('rematchBtn').addEventListener('click', () => {
+        stopConfetti();
+        hide($('victoryModal'));
+        startMatch();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (!roomData || roomData.status !== 'playing') return;
+        if (e.code === 'Space') { e.preventDefault(); fireWeapon(); }
+        if (e.code === 'KeyR') reloadWeapon();
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') $('adsBtn').click();
+      });
+
+      // Init
+      updateAmmoUI();
+      updateHpUI(MAX_HP);
+      updateFullscreenButtons();
+      initFirebase();
+      loadRoomInvite();
+    });
+  </script>
+</body>
+</html>
